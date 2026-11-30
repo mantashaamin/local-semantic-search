@@ -1,40 +1,46 @@
 # Documents your architectural decisions, embedding dimension specs, and retrieval benchmarks.
 
-# Design Document: Local Semantic Search & Recommender
+# Design Document: Local Hybrid Search Engine (v2)
 
 ## Overview
-A 100% offline, zero-API-key semantic search and recommendation engine built in Python. It vectorizes text chunks locally using Ollama and performs in-memory similarity matching using cosine similarity.
+An offline, zero-API-key hybrid retrieval engine built in Python and optimized for Apple Silicon Mac M4. It combines dense vector search (Cosine Similarity via Ollama) with sparse lexical search (Okapi BM25) using Reciprocal Rank Fusion (RRF), backed by JSON disk persistence.
 
 ---
 
 ## Architecture & Data Flow
 
-1. **Ingestion (`/add`)**:
-   - Raw text is passed to `embeddings.py`.
-   - Sent via HTTP POST to the local Ollama server running `nomic-embed-text`.
-   - Returns a 768-dimensional dense float vector.
-   - Stored in-memory in `VectorStore` alongside the raw string.
+1. **Document Ingestion (`/ingest <filepath>`)**:
+   - `chunker.py` reads `.txt` or `.md` files and slices text into 350-character windows with a 75-character sliding overlap, snapping to word boundaries.
+   - `embeddings.py` sends each chunk via HTTP POST to local Ollama (`nomic-embed-text`), returning 768-dimensional dense vectors.
+   - `store.py` stores chunks, source metadata, and vectors in memory and flushes to `index.json`.
 
-2. **Retrieval (`/search`)**:
-   - Query text is vectorized on-the-fly into a 768-dimensional vector.
-   - `VectorStore` iterates through stored documents, computing **cosine similarity** between the query vector and each document vector.
-   - Results are sorted in descending order by score and the top $k$ matches are returned.
+2. **Hybrid Retrieval (`/search <query>`)**:
+   - **Dense Branch:** Embeds the query and computes Cosine Similarity across all stored vectors:
+     $$\text{Cosine Similarity}(A, B) = \frac{A \cdot B}{\|A\| \|B\|}$$
+   - **Sparse Branch:** Tokenizes text and computes Okapi BM25 scores ($k_1 = 1.5, b = 0.75$) to boost rare exact terms (e.g., `KV`, `TTFT`, `M4`).
+   - **Rank Fusion:** Combines both ranked lists using Reciprocal Rank Fusion ($k = 60$):
+     $$\text{RRF}(d) = \frac{1}{60 + \text{rank}_{\text{cosine}}(d)} + \frac{1}{60 + \text{rank}_{\text{bm25}}(d)}$$
 
 ---
 
 ## Technical Specifications
 
-| Component | Technology / Choice | Rationale |
+| Component | Implementation | Rationale |
 | :--- | :--- | :--- |
-| **Embedding Model** | `nomic-embed-text` via Ollama | Lightweight, highly efficient on Apple Silicon, excellent retrieval performance for size. |
-| **Vector Dimension** | 768 floats | Standard dense representation capturing deep semantic meaning. |
-| **Similarity Metric** | Cosine Similarity | Measures the cosine of the angle between two vectors, focusing on semantic direction rather than magnitude. |
-| **Storage Layer** | In-memory Python List/Dict | Zero external database dependencies; lightning-fast for small-to-medium personal knowledge bases. |
-| **Dependencies** | Python Standard Library (`urllib`, `json`, `math`) | Keeps the project lightweight, portable, and transparent. |
+| **Embedding Model** | `nomic-embed-text` (768-dim) | Runs locally on Mac M4 with low latency and zero external API dependency. |
+| **Chunking Strategy** | 350 chars, 75-char overlap | Preserves semantic focus per chunk while preventing context loss across boundaries. |
+| **Lexical Scorer** | Okapi BM25 (Pure Python) | Eliminates vector blind spots on exact acronyms, error codes, and proper nouns. |
+| **Fusion Algorithm** | Reciprocal Rank Fusion (RRF) | Merges unbounded BM25 scores with bounded cosine scores without manual weight tuning. |
+| **Persistence** | `index.json` | Eliminates redundant cold-start embedding compute across sessions. |
 
 ---
 
-## Mathematical Formula: Cosine Similarity
-$$\text{Similarity}(A, B) = \cos(\theta) = \frac{A \cdot B}{\|A\| \|B\|} = \frac{\sum_{i=1}^{n} A_i B_i}{\sqrt{\sum_{i=1}^{n} A_i^2} \sqrt{\sum_{i=1}^{n} B_i^2}}$$
+## Mac M4 Benchmarks
 
-- **Score Range:** $[-1.0, 1.0]$. For normalized text embeddings, scores typically land between $0.0$ (completely unrelated) and $1.0$ (identical meaning).
+| Operation | Measured Performance |
+| :--- | :--- |
+| **Warm Batch Ingestion** | `27.48 chunks/sec` (`0.36s` for 10 chunks) |
+| **Cold Index Reload (`index.json`)** | `1.28 ms` (21 chunks / `430.34 KB`) |
+| **Pure Keyword Search (BM25)** | `0.92 ms` |
+| **Pure Semantic Search (Cosine)** | `32.05 ms` |
+| **Hybrid Search (Cosine + BM25 RRF)** | `37.59 ms` |

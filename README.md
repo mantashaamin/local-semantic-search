@@ -1,50 +1,53 @@
-# Local Semantic Search & Recommender
+# Local Hybrid Search Engine (v2)
 
-An offline, zero-API-key semantic search and recommendation engine built in Python, optimized for Apple Silicon Mac M4. It converts text into high-dimensional vectors locally using Ollama and performs in-memory similarity matching via cosine similarity.
+An offline, zero-API-key hybrid document search engine built in Python for Apple Silicon Mac M4. It combines dense vector embeddings (Ollama `nomic-embed-text`) with sparse Okapi BM25 keyword scoring via Reciprocal Rank Fusion (RRF) and persists indexes locally to disk.
 
 ---
 
 ## Why I Built This
-Traditional keyword search (`Ctrl+F` or SQL `LIKE`) fails when exact words don't overlap. This project builds a local semantic retrieval pipeline from scratch to search and rank documents based on **underlying meaning**, entirely on-device without relying on external cloud APIs.
+Pure keyword search fails when queries use different words than the source document, while pure vector search struggles with exact technical acronyms (such as `KV`, `TTFT`, or `M4`). This project solves both problems locally without external vector databases or cloud APIs.
 
 ---
 
 ## Key Features
-- **Offline & Local:** Powered by Ollama (`nomic-embed-text`) running locally on Apple Silicon without external API keys.
-- **Deep Semantic Matching:** Converts text into 768-dimensional dense vectors and ranks results using mathematical cosine similarity.
-- **In-Memory Vector Store:** Fast search across custom document knowledge bases without external vector database dependencies.
-- **Interactive CLI:** Built-in commands to add new documents, run semantic queries, and list stored content.
+- **Hybrid Retrieval (Cosine + BM25 RRF):** Fuses semantic similarity with exact lexical matching so both conceptual queries and exact technical terms rank accurately.
+- **Sliding-Window Document Chunker:** Splits `.txt` and `.md` files into overlapping, word-boundary-aligned chunks with source tracking.
+- **Disk Persistence (`index.json`):** Serializes embeddings to disk for sub-2ms warm reloads across sessions.
+- **Zero Third-Party Dependencies:** Built purely with Python's standard library (`math`, `json`, `re`, `urllib`, `collections`).
+- **Live Telemetry:** Reports ingestion throughput (`chunks/sec`) and retrieval latency (`ms`) on every operation.
 
 ---
 
-## Architecture & Project Structure
+## Project Structure
 
 ```text
 local-semantic-search/
-├── embeddings.py      # Communicates with Ollama for local text vectorization
-├── store.py           # In-memory vector store & cosine similarity math
-├── main.py            # Interactive CLI entry point
-├── requirements.txt   # Project dependencies (zero third-party packages required)
-└── DESIGN_DOC.md      # Detailed engineering specs & mathematical formulas
+├── embeddings.py      # Local Ollama HTTP client for 768-dim text vectorization
+├── chunker.py         # Word-boundary sliding-window text splitter
+├── store.py           # Persistent vector store, Cosine Similarity, BM25 & RRF fusion
+├── main.py            # Interactive CLI with ingestion, search modes & telemetry
+├── requirements.txt   # Zero external dependencies required
+├── DESIGN_DOC.md      # Mathematical formulas, architecture & M4 benchmarks
+└── .gitignore         # Excludes venv/, cache, and local index.json files
 ```
 
 ---
 
 ## Mac M4 Setup & Quickstart
 
-1. **Prerequisites:** Ensure [Ollama](https://ollama.com) is installed and running on your Mac.
+1. **Prerequisites:** Install [Ollama](https://ollama.com) and ensure the background service is running.
 2. **Pull the Embedding Model:**
    ```bash
    ollama pull nomic-embed-text
    ```
-3. **Clone & Set Up Virtual Environment:**
+3. **Clone & Activate Environment:**
    ```bash
    git clone [https://github.com/mantashaamin/local-semantic-search.git](https://github.com/mantashaamin/local-semantic-search.git)
    cd local-semantic-search
    python3 -m venv venv
    source venv/bin/activate
    ```
-4. **Run the Search CLI:**
+4. **Run the Hybrid Search CLI:**
    ```bash
    python3 main.py
    ```
@@ -53,23 +56,27 @@ local-semantic-search/
 
 ## CLI Commands
 
-- `/search <query>` — Finds the top semantically relevant documents.
-- `/add <text>` — Embeds and adds a new document to the vector store.
-- `/list` — Displays all currently stored knowledge chunks.
+- `/ingest <filepath>` — Chunks, embeds, and saves a `.txt` or `.md` file to `index.json`.
+- `/add <text>` — Embeds and persists a single note.
+- `/search <query>` — Runs hybrid search (Cosine Similarity + BM25 via RRF).
+- `/semantic <query>` — Runs pure vector search (Cosine Similarity only).
+- `/keyword <query>` — Runs pure lexical search (Okapi BM25 only).
+- `/stats` — Displays total indexed chunks, source files, and disk footprint.
+- `/clear` — Wipes memory and deletes `index.json`.
 - `exit` — Quits the application.
 
 ---
 
-## Example Benchmark Output
+## Mac M4 Benchmark Results
 
 ```text
-> /search How do Macs handle local AI?
+> /ingest README.md
+[Ingest] Sliced 'README.md' into 10 chunks. Embedding...
+[Done] Added 10 chunks in 0.36s (27.48 chunks/s) -> saved to index.json
 
-Searching for: 'How do Macs handle local AI?' (Top 3 results):
+> /search Reciprocal Rank Fusion
+[HYBRID SEARCH | 37.59 ms | Top 3 matches]
 
-1. [Score: 0.6570]
-     Apple Silicon M4 chips feature a powerful 16-core Neural Engine designed for local machine learning acceleration.
-
-2. [Score: 0.5089]
-     Ollama allows developers to run open-source large language models and embedding models locally on consumer hardware.
+1. Score=0.0328 (Cosine=0.6574 | BM25=10.4427) [architecture.md #0]
+     Hybrid retrieval merges dense vector cosine similarity with sparse BM25 keyword scores using Reciprocal Rank Fusion.
 ```

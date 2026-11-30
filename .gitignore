@@ -13,3 +13,6 @@ __pycache__/
 # Demo Videos (upload directly to GitHub README instead of committing to repo)
 *.mov
 *.mp4
+# Local Vector Indexes
+index.json
+test_index.json
